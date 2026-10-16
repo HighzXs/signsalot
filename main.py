@@ -1,13 +1,16 @@
 print("\n[*] Iniciando Webdark - Sistema Unificado de Libras...\n")
 import cv2
 import csv
+import json
 import os
 import sys
 import math
 import time
 import threading
+import unicodedata
 import warnings
 import numpy as np
+from bisect import bisect_left
 from collections import deque, Counter
 from PIL import Image, ImageDraw, ImageFont
 
@@ -75,6 +78,14 @@ from PIL import Image, ImageDraw, ImageFont
 #    amostras antigas depois de gravar as novas; apagar pede confirmação;
 #    botão Voltar disponível antes de escolher um sinal; falha de câmera não
 #    fecha mais o programa; fechar a janela pelo "X" encerra corretamente.
+#
+# 10) MOTOR DE LINGUAGEM NO ESCRITOR: a probabilidade de cada letra da câmera é
+#    multiplicada por um peso de contexto (prefixo da palavra atual + palavra
+#    anterior, via lm_ptbr.json). Letras que continuam alguma palavra ganham
+#    bônus; as que não continuam são penalizadas (x0.2), nunca zeradas. Fora do
+#    dicionário (nomes, siglas) não há penalidade. Tecla [P] liga/desliga;
+#    chips de sugestão (clique ou [1]-[5]). Modelo gerado por
+#    gerar_modelo_linguagem.py; teste offline em teste_motor_linguagem.py.
 # ============================================================================
 
 warnings.filterwarnings('ignore', category=UserWarning)
@@ -145,6 +156,139 @@ class CorretorLinguagem:
         return len(p_clean) >= 2 and tem_vogal
 
 corretor = CorretorLinguagem()
+
+# --- MOTOR DE LINGUAGEM (prefixos + bigramas + posterior Bayesiana) ---
+# A câmera sozinha confunde letras parecidas. Este motor multiplica a
+# probabilidade de cada letra por um peso de contexto, que depende do prefixo
+# da palavra atual e da palavra anterior (modelo gerado por
+# gerar_modelo_linguagem.py em lm_ptbr.json):
+#     P(letra | câmera, contexto) ∝ P_câmera(letra) × M(letra)
+# M > 1 para letras que continuam alguma palavra do português (até
+# 1 + BONUS_MAX, proporcional à probabilidade da letra no idioma) e
+# M = PENALIDADE_INVALIDA para as que não continuam (nunca zero: nomes
+# próprios e siglas ainda podem ser digitados se a câmera estiver confiante).
+# Se o prefixo já saiu do dicionário (nome próprio), M = 1 em tudo.
+CAMINHO_LM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lm_ptbr.json")
+PENALIDADE_INVALIDA = 0.2
+BONUS_MAX = 1.0
+PISO_CAMERA = 20.0      # %: o idioma só desempata, não cria letra que a câmera não viu
+LAMBDA_BIGRAMA = 0.5    # peso do bigrama contra o unigrama (interpolação)
+NUM_SUGESTOES = 5
+
+
+def sem_acento(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+
+
+class ModeloLinguagem:
+    """Vocabulário ordenado (trie implícita: um prefixo é uma faixa contígua,
+    achada por bisect) + soma acumulada de frequências + bigramas."""
+
+    def __init__(self, caminho):
+        with open(caminho, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        self.norm = [x[0] for x in d["v"]]   # sem acento, em ordem alfabética
+        self.disp = [x[1] for x in d["v"]]   # forma acentuada mais comum
+        cont = np.array([x[2] for x in d["v"]], dtype=np.float64)
+        self.cont = cont
+        self.acum = np.concatenate(([0.0], np.cumsum(cont)))
+        self.total = float(self.acum[-1])
+        self.indice = {p: i for i, p in enumerate(self.norm)}
+        self.bi = {}   # índice da palavra anterior -> (índices das seguintes, P(seguinte | anterior))
+        for k, plano in d["b"].items():
+            i = int(k)
+            self.bi[i] = (np.array(plano[0::2], dtype=np.int64),
+                          np.minimum(np.array(plano[1::2], dtype=np.float64) / cont[i], 1.0))
+
+    def faixa(self, prefixo):
+        return bisect_left(self.norm, prefixo), bisect_left(self.norm, prefixo + "￿")
+
+    def indice_palavra(self, palavra):
+        return self.indice.get(sem_acento(palavra).lower()) if palavra else None
+
+    def _massa_letras(self, prefixo, ant):
+        """Probabilidade (no idioma) das palavras que continuam `prefixo` com
+        cada letra a-z. Vetor de 26 posições."""
+        massa = np.zeros(26)
+        for k in range(26):
+            lo, hi = self.faixa(prefixo + chr(97 + k))
+            if hi > lo:
+                massa[k] = (self.acum[hi] - self.acum[lo]) / self.total
+        if ant is not None and ant in self.bi:
+            idx, pbi = self.bi[ant]
+            massa_bi = np.zeros(26)
+            n = len(prefixo)
+            for j, p in zip(idx, pbi):
+                w = self.norm[j]
+                if len(w) > n and w.startswith(prefixo):
+                    massa_bi[ord(w[n]) - 97] += p
+            massa = (1 - LAMBDA_BIGRAMA) * massa + LAMBDA_BIGRAMA * massa_bi
+        return massa
+
+    def multiplicador(self, prefixo, ant):
+        """M(letra) para as 26 letras (ver comentário do bloco)."""
+        mult = np.ones(26)
+        if prefixo:
+            lo, hi = self.faixa(prefixo)
+            if hi <= lo:      # prefixo fora do dicionário: sem opinião
+                return mult
+        massa = self._massa_letras(prefixo, ant)
+        mx = massa.max()
+        if mx <= 0:
+            return mult
+        valida = massa > 0
+        mult[valida] = 1.0 + BONUS_MAX * (massa[valida] / mx)
+        if prefixo:           # no início da palavra só há bônus, nunca penalidade
+            mult[~valida] = PENALIDADE_INVALIDA
+        return mult
+
+    def sugerir(self, prefixo, ant, n=NUM_SUGESTOES):
+        """Até n palavras (já em maiúsculas e acentuadas) mais prováveis dado
+        o prefixo e a palavra anterior."""
+        cand = {}
+        pbi = {}
+        if ant is not None and ant in self.bi:
+            for j, p in zip(*self.bi[ant]):
+                w = self.norm[j]
+                if w.startswith(prefixo) and len(w) > len(prefixo):
+                    pbi[j] = p
+                    cand[j] = True
+        if prefixo:
+            lo, hi = self.faixa(prefixo)
+            if hi > lo:
+                fatia = self.cont[lo:hi]
+                k = min(30, hi - lo)
+                for pos in np.argpartition(-fatia, k - 1)[:k]:
+                    j = lo + int(pos)
+                    if len(self.norm[j]) > len(prefixo):
+                        cand[j] = True
+        pontos = [((1 - LAMBDA_BIGRAMA) * self.cont[j] / self.total + LAMBDA_BIGRAMA * pbi.get(j, 0.0), j)
+                  for j in cand]
+        pontos.sort(reverse=True)
+        return [self.disp[j].upper() for _, j in pontos[:n]]
+
+
+def contexto_do_texto(texto):
+    """(prefixo da palavra em andamento, palavra anterior) do texto escrito."""
+    partes = texto.split(' ')
+    ant = next((p for p in reversed(partes[:-1]) if p), '')
+    return partes[-1], ant
+
+
+def indices_das_letras(classes):
+    """Posição (0-25) de cada classe do modelo no vetor A-Z; -1 para dígitos."""
+    return np.array([ord(c) - 65 if len(c) == 1 and 'A' <= c <= 'Z' else -1 for c in classes])
+
+
+def aplicar_idioma(p_cam, mult_classes):
+    """Posterior da letra: (índice da classe, confiança %, câmera apoia a escolha)."""
+    aj = p_cam * mult_classes
+    soma = aj.sum()
+    if soma <= 0:
+        return int(np.argmax(p_cam)), 0.0, False
+    aj = aj / soma
+    i = int(np.argmax(aj))
+    return i, float(aj[i] * 100), bool(p_cam[i] * 100 >= PISO_CAMERA)
 
 # --- FUNÇÕES DE DEGRADÊ E LOGS (WEBDARK) ---
 def degrade_texto(texto, offset=0):
@@ -917,6 +1061,19 @@ def trocar_camera(novo_indice):
     return True
 
 
+def chip_sugestao(img, x, y1, y2, num, rotulo):
+    """Chip de palavra sugerida; devolve True se o mouse está sobre ele."""
+    larg = int(largura_texto(rotulo, 16, True)) + 52
+    hover = checar_hover(x, y1, x + larg, y2, mouse_pos[0], mouse_pos[1])
+    fundo, fundo_hover, borda = ESTILOS_BOTAO['azul']
+    ret_arred(img, (x, y1), (x + larg, y2), fundo_hover if hover else fundo, 10)
+    ret_arred(img, (x, y1), (x + larg, y2), borda, 10, 2 if hover else 1)
+    cy = (y1 + y2) // 2
+    txt(x + 14, cy, str(num), 13, COR_TEXTO2, False, 'l')
+    txt(x + 34, cy, rotulo, 16, COR_TEXTO, True, 'l')
+    return hover
+
+
 def desenhar_texto_multilinhas(img, texto, x, y, largura=740, tam=32, passo=46, max_linhas=9):
     """Escreve o texto com quebra por largura real e cursor piscando."""
     linhas = quebrar_linhas(texto, tam, largura)[-max_linhas:]
@@ -1207,10 +1364,20 @@ def _carregar_sklearn():
     _carga['sk'] = (RandomForestClassifier, train_test_split, accuracy_score)
 
 
+def _carregar_lm():
+    try:
+        _carga['lm'] = ModeloLinguagem(CAMINHO_LM)
+    except Exception as e:
+        print(degrade_texto(f"[!] Motor de linguagem desligado ({e}). "
+                            f"Gere o modelo com gerar_modelo_linguagem.py.", offset=0.8))
+
+
 _thread_mediapipe = threading.Thread(target=_carregar_mediapipe, daemon=True)
 _thread_sklearn = threading.Thread(target=_carregar_sklearn, daemon=True)
+_thread_lm = threading.Thread(target=_carregar_lm, daemon=True)
 _thread_mediapipe.start()
 _thread_sklearn.start()
+_thread_lm.start()
 
 inicializar_csv()
 cameras_disponiveis = escanear_cameras()
@@ -1271,6 +1438,15 @@ TEMPO_AUTO_ESPACO_INVALIDO = 3.5
 # de checagem frágil via locals())
 predicao_estavel = "Identificando..."
 confianca = 0.0
+
+# Motor de linguagem: o multiplicador por letra só é recalculado quando o
+# texto muda (chave = prefixo, palavra anterior, modelo da câmera)
+motor_idioma_ativo = True
+lm_chave = None
+lm_mult_classes = None
+lm_sugestoes = []
+info_idioma = ""
+aceitar_n = None
 
 # Cache da contagem de amostras (antes o CSV era relido a cada frame!)
 counts = {}
@@ -1619,6 +1795,21 @@ while True:
         hands = ordenar_maos(hands)
         agora = time.time()
 
+        # contexto de linguagem: recalculado só quando o texto (ou o modelo) muda
+        lm = _carga.get('lm')
+        if lm is not None:
+            prefixo_atual, palavra_ant = contexto_do_texto(texto_construido)
+            chave = (prefixo_atual, palavra_ant, id(floresta))
+            if chave != lm_chave:
+                lm_chave = chave
+                prefixo_norm = sem_acento(prefixo_atual).lower()
+                ant_idx = lm.indice_palavra(palavra_ant)
+                mult26 = lm.multiplicador(prefixo_norm, ant_idx)
+                letras_idx = indices_das_letras(floresta.classes)
+                lm_mult_classes = np.where(letras_idx >= 0, mult26[np.maximum(letras_idx, 0)], 1.0)
+                lm_sugestoes = lm.sugerir(prefixo_norm, ant_idx) if (prefixo_norm or ant_idx is not None) else []
+        usar_idioma = motor_idioma_ativo and lm is not None and lm_mult_classes is not None
+
         if hands:
             resultado = None
             if rid != rid_buffer_escritor:
@@ -1627,7 +1818,17 @@ while True:
                 rid_buffer_escritor = rid
                 atualizar_buffers_movimento(hands, buffer_movimento_escritor)
                 mov_lista = features_movimento_das_maos(buffer_movimento_escritor)
-                resultado = floresta.prever(extrair_features_avancadas(hands, mov_lista))
+                feats = extrair_features_avancadas(hands, mov_lista)
+                if usar_idioma:
+                    p_cam = floresta.predict_proba(feats)
+                    i_cam = int(np.argmax(p_cam))
+                    i_adj, conf_adj, apoio = aplicar_idioma(p_cam, lm_mult_classes)
+                    resultado = (floresta.classes[i_adj], conf_adj if apoio else 0.0)
+                    info_idioma = (f"câmera {floresta.classes[i_cam]} → idioma {floresta.classes[i_adj]}"
+                                   if i_adj != i_cam and apoio else "")
+                else:
+                    resultado = floresta.prever(feats)
+                    info_idioma = ""
 
             # o buffer de votos só avança quando há predição nova (os demais
             # frames reaproveitam a última letra estável)
@@ -1671,6 +1872,7 @@ while True:
             letra_adicionada = False
             predicao_estavel = "Identificando..."
             confianca = 0.0
+            info_idioma = ""
 
         if espaco_pendente and auto_espaco_ativo:
             palavra_atual = texto_construido.split(' ')[-1].strip()
@@ -1692,13 +1894,25 @@ while True:
         txt(796, 128, f"{len(texto_construido)} caracteres", 13, COR_MUDO, False, 'r')
         cv2.line(canvas, (46, 148), (804, 148), COR_BORDA, 1)
         if texto_construido:
-            desenhar_texto_multilinhas(canvas, texto_construido, 54, 184)
+            desenhar_texto_multilinhas(canvas, texto_construido, 54, 184, max_linhas=8)
         else:
             txt(54, 184, "Faça os sinais na câmera para começar a escrever...", 18, COR_MUDO)
             if int(time.time() * 2) % 2 == 0:
                 cv2.line(canvas, (57, 170), (57, 198), COR_ACENTO, 2, cv2.LINE_AA)
+
+        # sugestões de palavras (atalho complementar: clique ou teclas 1-5)
+        if lm is not None and lm_sugestoes:
+            cx_chip = 54
+            for i_s, palavra_s in enumerate(lm_sugestoes):
+                larg_chip = int(largura_texto(palavra_s, 16, True)) + 52
+                if cx_chip + larg_chip > 796:
+                    break
+                if chip_sugestao(canvas, cx_chip, 546, 586, i_s + 1, palavra_s) and mouse_clicked:
+                    aceitar_n = i_s
+                cx_chip += larg_chip + 10
+
         cv2.line(canvas, (46, 600), (804, 600), COR_BORDA, 1)
-        txt(54, 618, "[Espaço] espaço   [Backspace] apagar   [C] limpar   [A] auto-espaço   [O] ouvir   [ESC] menu",
+        txt(54, 618, "[Espaço] espaço  [Backspace] apagar  [C] limpar  [A] auto-espaço  [O] ouvir  [P] idioma  [1-5] sugestão",
             12, COR_MUDO)
 
         colar_video(canvas, frame_cam, 860, 104, 1240, 318, COR_OK if hands else COR_BORDA)
@@ -1717,6 +1931,13 @@ while True:
         if reconhecido and ultima_letra_detectada:
             progresso_val = 1.0 if letra_adicionada else min(1.0, (agora - tempo_inicio_hold) / TEMPO_HOLD_NECESSARIO)
         barra(canvas, 990, 438, 1220, 448, progresso_val, COR_OK)
+        if info_idioma:
+            txt(990, 462, info_idioma, 12, COR_ACENTO)
+        elif lm is None:
+            txt(990, 462, "Idioma: indisponível" if not _thread_lm.is_alive() else "Idioma: carregando...", 12, COR_MUDO)
+        else:
+            txt(990, 462, f"Idioma: {'ligado' if motor_idioma_ativo else 'desligado'} [P]", 12,
+                COR_OK if motor_idioma_ativo else COR_MUDO)
 
         h_ae = botao(canvas, 860, 486, 1240, 530,
                      f"AUTO-ESPAÇO: {'LIGADO' if auto_espaco_ativo else 'DESLIGADO'}",
@@ -1824,6 +2045,23 @@ while True:
             falar_texto_async(texto_construido)
             status_msg = "Reproduzindo áudio do texto..."
             status_cor = COR_ACENTO2
+        elif key in (ord('p'), ord('P')):  # Alternar motor de linguagem
+            motor_idioma_ativo = not motor_idioma_ativo
+            status_msg = f"Motor de idioma {'ligado' if motor_idioma_ativo else 'desligado'}!"
+            status_cor = COR_OK if motor_idioma_ativo else COR_AVISO
+        elif ord('1') <= key <= ord('5'):  # Aceitar sugestão de palavra
+            aceitar_n = key - ord('1')
+
+    if aceitar_n is not None:
+        if estado_atual == STATE_WRITER_CAM and aceitar_n < len(lm_sugestoes):
+            palavra_aceita = lm_sugestoes[aceitar_n]
+            partes_texto = texto_construido.split(' ')
+            partes_texto[-1] = palavra_aceita
+            texto_construido = ' '.join(partes_texto) + ' '
+            espaco_pendente = False
+            status_msg = f"Sugestão aceita: {palavra_aceita}"
+            status_cor = COR_OK
+        aceitar_n = None
 
     if key == 9:  # Tab: abre/fecha o seletor de câmera
         modal_camera = not modal_camera
