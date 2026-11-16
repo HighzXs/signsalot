@@ -267,6 +267,7 @@
     });
 
     var nota = e.letras_modelo.length + " letras no modelo";
+    if (e.banco) nota += " · banco: " + e.banco + (e.n_amostras ? ", " + e.n_amostras.toLocaleString("pt-BR") + " amostras" : "");
     if (e.acuracia != null) nota += " · acurácia estimada no treino: " + dec(e.acuracia * 100) + "%" + (e.validacao ? " (" + e.validacao + ")" : "");
     else nota += " · acurácia ainda não medida";
     nota += ". Treinado com poucas pessoas: com a sua mão pode errar mais.";

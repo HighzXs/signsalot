@@ -22,3 +22,8 @@ dados/externos/
 
 # Câmera escolhida por este usuário.
 dados/camera_padrao.txt
+
+# Cópia local do banco baixado do GitHub.
+dados/amostras_nuvem.csv
+dados/amostras_nuvem.etag
+dados/amostras_nuvem.baixando

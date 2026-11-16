@@ -320,6 +320,8 @@ class Leitor:
                 "config": dict(self.config),
                 "idioma_disponivel": self.motor is not None,
                 "letras_modelo": self.letras_modelo,
+                "banco": self.info.get("origem_dados"),
+                "n_amostras": self.info.get("n_amostras"),
                 "acuracia": self.info.get("acuracia_validacao"),
                 "validacao": self.info.get("validacao"),
                 "movimento": self.movimento is not None,

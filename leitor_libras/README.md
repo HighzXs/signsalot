@@ -132,6 +132,26 @@ Teclas: ESPAÇO, BACKSPACE, **C** limpa, **P** liga/desliga o português,
 Opções: `--demo` (fotos do dataset no lugar da câmera), `--camera 1`,
 `--navegador` (abre no navegador em vez de numa janela), `--sem-idioma`.
 
+### Banco de amostras na nuvem (GitHub)
+
+O `app.py` lê o banco de amostras **do GitHub** (`leitor_libras/dados/amostras.csv`
+no repositório `HighzXs/signsalot`), não do arquivo local. A cada abertura ele:
+
+1. baixa o banco (só se mudou: o GitHub responde "304" quando a cópia está em dia)
+   para `dados/amostras_nuvem.csv`;
+2. compara a versão com a do modelo salvo e, se mudou ou se não há modelo, treina
+   de novo (alguns segundos);
+3. sem internet, usa a última cópia baixada.
+
+Segurança: só `https://raw.githubusercontent.com`, tamanho máximo de 100 MB,
+cabeçalho conferido, e o arquivo só é lido como tabela (nada é executado).
+
+- Para usar o banco deste computador: `python app.py --dados local`.
+- Para treinar pela linha de comando com o banco da nuvem: `python treinar.py --nuvem`.
+- **Gravar sinais novos** (`capturar.py`) acrescenta no arquivo local. O app só
+  enxerga essas gravações depois que o `dados/amostras.csv` for enviado ao GitHub
+  (ou com `--dados local`).
+
 ### 4b. Reconhecer em tempo real (janela do OpenCV)
 
 
@@ -331,7 +351,7 @@ mãos reais. Os scripts que abrem a câmera (`capturar.py`, `reconhecer.py`,
 leitor_libras/
 ├── capturar.py              etapa 2: grava amostras
 ├── importar_imagens.py      etapa 2 (opcional): importa fotos de um dataset
-├── treinar.py               etapa 4: treina o classificador
+├── treinar.py               etapa 4: treina o classificador (--nuvem: banco do GitHub)
 ├── avaliar.py               etapa 6: mede com pessoas fora do treino
 ├── app.py                   etapa 5: tempo real, tela web (janela WebView2)
 ├── reconhecer.py            etapa 5: tempo real, janela do OpenCV
@@ -349,6 +369,8 @@ leitor_libras/
 │   ├── avaliacao.py         validação por pessoa, relatórios
 │   ├── estabilizador.py     regra de 1 segundo, montagem do texto
 │   ├── linguagem.py         motor de linguagem (prefixos, bigramas, Bayes)
+│   ├── nuvem.py             baixa o banco de amostras do GitHub
+│   ├── treino.py            o passo a passo do treino (treinar.py e app.py)
 │   ├── leitor.py            câmera -> letra -> texto, sem janela (usado pelas duas telas)
 │   ├── web.py               servidor local da tela web (127.0.0.1)
 │   ├── camera.py, desenho.py
