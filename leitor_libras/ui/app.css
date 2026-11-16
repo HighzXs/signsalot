@@ -1,0 +1,75 @@
+/* Leitor de Libras — estilo compartilhado das duas telas.
+   Escuro neutro; laranja e azul vêm da logo. Laranja = a ação e o que está sendo
+   confirmado; azul = a precisão da câmera; verde só para status.
+   Cantos macios: cartões 20px, controles e chips em pílula. */
+:root {
+  --ground: #0e0e0f;
+  --surface: #161617;
+  --raised: #1f1f21;
+  --active: #28282b;
+  --border: #2a2a2d;
+  --rule: #222225;
+  --control: #46464b;
+  --text: #f4f4f4;
+  --muted: #b4b4b4;
+  --faint: #949494;
+  --accent: #f59b50;
+  --accent-ink: #1c1105;
+  --data: #87b4e1;
+  --positive: #3fc07a;
+  --negative: #e5566f;
+
+  --radius-card: 20px;
+  --radius-inner: 14px;
+  --gap: 16px;
+  --pad: 24px;
+  color-scheme: dark;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--text);
+  font: 400 14px/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.num { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- marca ---------- */
+.marca { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--text); }
+.marca img { width: 36px; height: 36px; border-radius: 10px; display: block; }
+.marca b, .marca h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+
+/* ---------- botões ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 34px; padding: 0 16px; border-radius: 999px;
+  background: var(--raised); border: 1px solid var(--border);
+  font-size: 13px; font-weight: 500; white-space: nowrap;
+  transition: background .12s, border-color .12s, transform .08s;
+}
+.btn:hover { background: var(--active); border-color: var(--control); }
+.btn:active { transform: translateY(1px); }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.btn kbd { font: 500 11px var(--font); color: var(--faint); margin-left: 2px; }
+.btn[disabled] { opacity: .45; cursor: default; pointer-events: none; }
+.btn.fantasma { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.fantasma:hover { background: var(--raised); color: var(--text); }
+.btn.claro { background: var(--text); color: var(--ground); border-color: var(--text); }
+.btn.claro:hover { background: #fff; }
+
+/* ---------- cartões ---------- */
+.cartao { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 20px; }
+.cartao h2 { margin: 0 0 14px; font-size: 13px; font-weight: 500; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}

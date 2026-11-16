@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leitor de Libras</title>
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/inicio.css">
+</head>
+<body>
+<div class="tela">
+  <header class="topo">
+    <a class="marca" href="/"><img src="/logo.png" alt="Leitor de Libras"></a>
+    <p class="modelo num" id="modelo" aria-live="polite"></p>
+  </header>
+
+  <main class="palco">
+    <section class="intro">
+      <h1>Leitor de Libras</h1>
+      <p class="lead">Faça a letra com a mão na câmera. O sinal vira texto, e o português ajuda a escolher entre letras parecidas.</p>
+
+      <div class="comecar">
+        <button class="play" id="play" type="button" aria-label="Começar: abrir a câmera">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.8l10.2-6.8c.6-.4.6-1.2 0-1.6L9.6 4.4C8.9 3.9 8 4.4 8 5.2z" fill="currentColor"/></svg>
+        </button>
+        <div class="comecar-texto">
+          <strong id="play-rotulo">Começar</strong>
+          <span id="play-dica">Abre a câmera e começa a ler</span>
+        </div>
+      </div>
+
+      <div class="camera-linha">
+        <label for="camera">Câmera</label>
+        <select id="camera"><option value="">Procurando…</option></select>
+        <button class="btn fantasma" id="camera-procurar" type="button">Procurar de novo</button>
+      </div>
+      <p class="nota">Tudo roda neste computador. Nenhuma imagem é salva: o programa guarda só os 21 pontos da mão.</p>
+      <button class="btn fantasma" id="demo" type="button">Testar sem câmera</button>
+      <p class="erro" id="erro" role="alert" hidden></p>
+    </section>
+
+    <section class="maos" aria-label="Exemplo: a palavra AMOR soletrada, uma letra por mão">
+      <div class="grade" id="grade"></div>
+      <p class="legenda">Os 21 pontos que o programa enxerga em cada mão</p>
+    </section>
+  </main>
+</div>
+<script src="/inicio.js"></script>
+</body>
+</html>

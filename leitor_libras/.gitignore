@@ -1,0 +1,24 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Modelos são grandes e podem ser recriados (download ou treino).
+modelos/*.task
+modelos/*.joblib
+modelos/*.pt
+
+# Saídas do avaliar.py.
+relatorios/
+
+# Sobras de escrita interrompida.
+*.tmp
+*.baixando
+
+# Datasets baixados da internet (grandes; baixe de novo se precisar).
+dados/externos/
+
+# Capturas do inspetor de design.
+.taste-skill/
+
+# Câmera escolhida por este usuário.
+dados/camera_padrao.txt

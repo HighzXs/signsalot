@@ -1,0 +1,11 @@
+# Fase 1 (alfabeto parado).
+#
+# O OpenCV não está nesta lista de propósito: o mediapipe já instala o
+# "opencv-contrib-python". Instalar outro pacote de OpenCV junto (como
+# opencv-python-headless) quebra as janelas (cv2.imshow).
+mediapipe>=0.10.14
+scikit-learn>=1.3
+numpy
+joblib
+# Tela web (app.py): janela do WebView2 no Windows.
+pywebview>=5.0

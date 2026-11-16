@@ -1,0 +1,5 @@
+# Fase 2 (J, Z e outros sinais com movimento): só o PyTorch a mais.
+# A versão para CPU é suficiente; a rede é minúscula.
+# Para um download menor (só CPU):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch
